@@ -66,6 +66,7 @@ def build_cut_and_cover(inputs, terrain, origin):
             stats.append({
                 "internal_station_m": float(station),
                 "displayed_station_m": float(item.alignment.displayed_station(station)),
+                "centerline_point_enz_m": center.tolist(),
                 "ground_elevation_m": ground,
                 "box_top_elevation_m": crown_elevation,
                 "cover_m": cover,

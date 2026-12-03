@@ -13,9 +13,8 @@ def _polydata(mesh):
     return pv.PolyData(mesh.vertices, np.column_stack((np.full(len(mesh.faces), 3), mesh.faces)))
 
 
-def show(project):
+def populate_scene(plotter, project, *, overlay=True):
     tunnels, points, report, rail_shapes = project.tunnels, project.points, project.report, project.rail_shapes
-    plotter = pv.Plotter(title="Rail Tunnel Modeler")
     plotter.set_background("#18242d")
     colors = cycle(("#67b8ed", "#f6a05b", "#55be90", "#b590dc"))
     for tunnel, color in zip(tunnels, colors):
@@ -72,13 +71,26 @@ def show(project):
                 plotter.add_mesh(_polydata(mesh), color=color, opacity=0.86, label=obstacle_label)
                 obstacle_label = None
         labels.append(f"External conflicts: {len(obstacle_lines)}")
+    terrain_actors = []
     if project.terrain:
-        terrain_actors = []
         for index, tile in enumerate(project.terrain.tiles):
             actor = plotter.add_mesh(_polydata(tile), color="#b3a781", opacity=0.36,
                                      label="Terrain" if index == 0 else None)
             terrain_actors.append(actor)
 
+        labels.append("T: Toggle terrain")
+    if labels and overlay:
+        plotter.add_text("\n".join(labels), color="white", font_size=11)
+    if len(tunnels) > 2 or rail_shapes or project.terrain or project.portals or project.obstacles:
+        plotter.add_legend(loc="upper right")
+    plotter.add_axes()
+    return terrain_actors
+
+
+def show(project):
+    plotter = pv.Plotter(title="Rail Tunnel Modeler")
+    terrain_actors = populate_scene(plotter, project)
+    if terrain_actors:
         def toggle_terrain():
             visible = not terrain_actors[0].GetVisibility()
             for actor in terrain_actors:
@@ -86,10 +98,4 @@ def show(project):
             plotter.render()
 
         plotter.add_key_event("t", toggle_terrain)
-        labels.append("T: Toggle terrain")
-    if labels:
-        plotter.add_text("\n".join(labels), color="white", font_size=11)
-    if len(tunnels) > 2 or rail_shapes or project.terrain or project.portals or project.obstacles:
-        plotter.add_legend(loc="upper right")
-    plotter.add_axes()
     plotter.show()

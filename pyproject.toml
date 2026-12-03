@@ -23,9 +23,11 @@ dependencies = [
 dev = ["pytest>=8", "rasterio>=1.4"]
 terrain = ["rasterio>=1.4"]
 viewer = ["pyvista>=0.45"]
+desktop = ["PySide6-Essentials>=6.7", "pyvista>=0.45", "pyvistaqt>=0.11"]
 
 [project.scripts]
 rail-tunnel-modeler = "rail_tunnel_modeler.cli:main"
+rail-tunnel-modeler-desktop = "rail_tunnel_modeler.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -38,6 +38,7 @@ class ProjectResult:
     portals: list[PortalModel]
     obstacles: list[Obstacle]
     cut_and_cover: list[CutAndCoverModel]
+    source_files: set[Path]
 
 
 def _output(path, source_files):
@@ -208,7 +209,7 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
     obstacles = load_obstacles(obstacle_specs, path.parent, origin, config.get("obstacle_clearance_m", 0))
     if obstacles:
         report["obstacle_checks"] = check_obstacles(tunnels, obstacles, origin)
-    result = ProjectResult(report, tunnels, points, rail_shapes, terrain, portals, obstacles, cut_and_cover)
+    result = ProjectResult(report, tunnels, points, rail_shapes, terrain, portals, obstacles, cut_and_cover, sources)
     if glb_path:
         _write_glb(glb_path, result)
     return result
@@ -223,6 +224,7 @@ def _colored_mesh(mesh, color):
 
 
 def _write_glb(path, result):
+    _output(path, result.source_files)
     scene = trimesh.Scene()
     colors = cycle(([79, 158, 219], [228, 138, 70], [85, 190, 144], [181, 144, 220]))
     for tunnel, color in zip(result.tunnels, colors):
@@ -268,6 +270,15 @@ def _write_glb(path, result):
     path.write_bytes(scene.export(file_type="glb"))
 
 
+def _report_json(result):
+    return json.dumps(result.report, ensure_ascii=False, indent=2, allow_nan=False)
+
+
+def _write_report(path, result):
+    _output(path, result.source_files)
+    path.write_text(_report_json(result) + "\n", encoding="utf-8")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path, help="Project JSON file")
@@ -285,10 +296,9 @@ def main(argv=None):
                     raise
                 raise ValueError('Install the viewer with pip install ".[viewer]"') from exc
         project = _project(args.project, args.glb, args.report, args.max_step)
-        result = json.dumps(project.report, ensure_ascii=False, indent=2, allow_nan=False)
         if args.report:
-            args.report.write_text(result + "\n", encoding="utf-8")
-        print(result)
+            _write_report(args.report, project)
+        print(_report_json(project))
         if args.view:
             show(project)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ParseError, DefusedXmlException) as exc:

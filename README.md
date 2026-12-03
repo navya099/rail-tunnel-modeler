@@ -19,6 +19,17 @@ Python 계산 엔진과 3D 뷰어를 분리합니다. 지형은 타일 단위로
 
 기존 `tunnel_designer`의 스냅샷 JSON과 GUI에 독립적인 단면 계산 코드를 재사용합니다. 연동 시 내공·외곽 윤곽과 FL·RL 기준, 단위를 전달합니다. 단일 NATM 외곽의 원호 연결을 보완하고, 2·3-Arch의 전체 외곽 경계를 정의합니다. 개착 Box의 내공이 기둥으로 나뉘면 모든 영역을 보존합니다. [기존 단면 도구](https://github.com/navya099/test/tree/main/tunnel_designer)
 
+### 데스크톱 검토 창
+
+가상환경에서 `desktop` 옵션을 설치한 뒤 기존 프로젝트 JSON을 엽니다. 파일 이름을 생략하면 창의 **프로젝트 열기**에서 선택할 수 있습니다. GeoTIFF 등 DEM 입력을 사용하는 프로젝트는 `.[desktop,terrain]`으로 설치합니다.
+
+```sh
+python -m pip install ".[desktop]"
+rail-tunnel-modeler-desktop examples/obstacles.json
+```
+
+터널 외곽, 외부 지장물, 건축한계·차량·철도시설물, 갱문·굴착 결과를 한 창에서 확인합니다. 항목을 선택하면 이격과 측점 등 상세가 표시되며, 더블 클릭하면 해당 3D 위치로 이동합니다. **지형 표시**와 **전체 보기**로 뷰를 조절할 수 있습니다. 프로젝트 JSON을 수정했다면 **다시 계산**을 누릅니다. **JSON 저장**과 **GLB 저장**은 화면에 표시된 계산 결과를 내보냅니다. 기본 저장 위치는 Git 저장소 또는 프로젝트 폴더의 `outputs/`입니다.
+
 ## 첫 구현 범위
 
 1. 기존 스냅샷에서 단일 NATM과 개착 Box 단면을 복원합니다.

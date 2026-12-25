@@ -117,8 +117,6 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
     if terrain_spec is None and any("cut_and_cover" in spec for spec in segments):
         raise ValueError("Cut-and-cover excavation requires terrain")
     tracks, facilities = _rail_inputs(config, {segment["name"] for segment in segments})
-    if len(names) < 2 and not (tracks or terrain_spec is not None or portal_specs or obstacle_specs):
-        raise ValueError("A single tunnel needs a clearance track, terrain, portals, or obstacles")
     if (len({spec["name"] for spec in portal_specs}) != len(portal_specs)
             or len({(spec["tunnel"], spec["end"]) for spec in portal_specs}) != len(portal_specs)):
         raise ValueError("Portals require unique names and distinct tunnel ends")

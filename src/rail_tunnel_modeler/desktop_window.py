@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QFileDialog, QHeaderView, QLabel, QMainWindow, QP
 from pyvistaqt import QtInteractor
 
 from .cli import _project, _write_glb, _write_report
+from .desktop_editor import ProjectEditor
 from .desktop_report import ISSUE_STATUSES, STATUS_LABELS, review_rows
 from .viewer import populate_scene
 
@@ -50,7 +51,9 @@ class ReviewWindow(QMainWindow):
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.addToolBar(toolbar)
+        self.new_action = self._action(toolbar, "새 프로젝트", self._new_project, QKeySequence.StandardKey.New)
         self.open_action = self._action(toolbar, "프로젝트 열기", self._choose_project, QKeySequence.StandardKey.Open)
+        self.edit_action = self._action(toolbar, "프로젝트 편집", self._edit_project)
         self.reload_action = self._action(toolbar, "다시 계산", self._reload, "Ctrl+R")
         toolbar.addSeparator()
         self.report_action = self._action(toolbar, "JSON 저장", self._save_report)
@@ -109,6 +112,8 @@ class ReviewWindow(QMainWindow):
         idle = self.task is None
         loaded = idle and self.project is not None
         self.open_action.setEnabled(idle)
+        self.new_action.setEnabled(idle)
+        self.edit_action.setEnabled(idle and self.project_path is not None)
         self.reload_action.setEnabled(idle and self.project_path is not None)
         for action in (self.report_action, self.glb_action):
             action.setEnabled(loaded)
@@ -145,6 +150,21 @@ class ReviewWindow(QMainWindow):
     def _reload(self):
         if self.project_path is not None:
             self.open_project(self.project_path)
+
+    def _new_project(self):
+        self._edit_inputs(None)
+
+    def _edit_project(self):
+        self._edit_inputs(self.project_path)
+
+    def _edit_inputs(self, path):
+        try:
+            editor = ProjectEditor(path, self)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self._failed(str(exc))
+            return
+        if editor.exec():
+            self.open_project(editor.saved_path)
 
     def open_project(self, path):
         if self.task is not None:

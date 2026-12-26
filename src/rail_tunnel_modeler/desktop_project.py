@@ -6,6 +6,8 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .auxiliaries import place_auxiliary, shaft_section
+from .cli import _section_keyframes
 from .section_core.constants import TunnelType
 from .sections import read_section
 from .terrain import terrain_inputs
@@ -47,6 +49,30 @@ class ProjectDraft:
     @property
     def tunnels(self):
         return self.config["tunnels"]
+
+    def check_auxiliaries(self, items, xml, only=None):
+        hosts = {segment["name"]: segment for segment in self.tunnels}
+        names = set(hosts)
+        axes = {}
+        for spec in items:
+            name = spec["name"]
+            if not name or name in names:
+                raise ValueError("본선과 부속 갱 전체에서 고유한 이름을 입력하세요.")
+            names.add(name)
+            if only is not None and spec is not only:
+                continue
+            host = spec["connection"]["tunnel"]
+            if host not in hosts:
+                raise ValueError(f"{name}의 접속 본선을 선택하세요.")
+            segment = hosts[host]
+            if host not in axes:
+                axes[host] = xml.alignment(segment["alignment"], segment.get("profile"))
+            limits = float(segment["start_station"]), float(segment["end_station"])
+            axis, _ = place_auxiliary(spec, axes[host], limits)
+            if axis.vertical:
+                shaft_section(spec)
+            else:
+                _section_keyframes(spec, Path.cwd(), set(), 0, axis.length)
 
     def set_terrain(self, spec, landxml_path, xml):
         if spec is None:

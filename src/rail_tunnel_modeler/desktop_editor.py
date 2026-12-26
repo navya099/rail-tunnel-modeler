@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
+from .desktop_auxiliaries import AuxiliaryManager
 from .desktop_earthworks import EarthworksDialog
 from .desktop_project import ProjectDraft
 from .landxml import LandXML
@@ -271,7 +272,8 @@ class ProjectEditor(QDialog):
 
         actions = QHBoxLayout()
         for text, handler in (("구간 추가", self._add_segment), ("구간 편집", self._edit_segment),
-                              ("구간 제거", self._remove_segment), ("갱문 및 개착 설정", self._earthworks)):
+                              ("구간 제거", self._remove_segment), ("갱문 및 개착 설정", self._earthworks),
+                              ("부속 갱 및 수직구", self._auxiliaries)):
             button = QPushButton(text)
             button.clicked.connect(handler)
             actions.addWidget(button)
@@ -307,7 +309,8 @@ class ProjectEditor(QDialog):
         self.table.setCurrentItem(self.table.topLevelItem(selected))
         for column in range(5):
             self.table.resizeColumnToContents(column)
-        self.footer.setText(f"본선 구간 {len(self.draft.tunnels)}개")
+        count = len(self.draft.config.get("auxiliaries", []))
+        self.footer.setText(f"본선 구간 {len(self.draft.tunnels)}개 · 부속 갱 및 수직구 {count}개")
 
     def _browse_landxml(self):
         folder = str(Path(self.landxml.text()).parent) if self.landxml.text() else str(Path.cwd())
@@ -337,6 +340,18 @@ class ProjectEditor(QDialog):
                 self.draft.save_tunnel(dialog.segment, index)
                 self._populate(len(self.draft.tunnels) - 1 if index is None else index)
         except (OSError, ValueError, SyntaxError, KeyError, TypeError) as exc:
+            _error(self, exc)
+
+    def _auxiliaries(self):
+        if not self.draft.tunnels:
+            _error(self, "본선 구간을 먼저 추가하세요.")
+            return
+        index = max(0, self.table.indexOfTopLevelItem(self.table.currentItem()))
+        try:
+            host = self.draft.tunnels[index]["name"]
+            if AuxiliaryManager(self.draft, self._xml(), host, self).exec():
+                self._populate(index)
+        except (OSError, ValueError, SyntaxError, KeyError, TypeError, IndexError) as exc:
             _error(self, exc)
 
     def _earthworks(self):
@@ -378,6 +393,7 @@ class ProjectEditor(QDialog):
                 self.draft.check_earthworks(segment, lower, upper)
                 if not lower <= start < end <= upper:
                     raise ValueError(f"{segment['name']} 구간의 측점을 확인하세요.")
+            self.draft.check_auxiliaries(self.draft.config.get("auxiliaries", []), xml)
             self.draft.set_terrain(self.terrain.value(), Path(self.landxml.text()), xml)
             path = self._destination()
             if path is None:
@@ -387,7 +403,7 @@ class ProjectEditor(QDialog):
             self.draft.config["landxml"] = str(Path(self.landxml.text()).resolve())
             self.draft.write(path)
             self.saved_path = path
-        except (OSError, ValueError, SyntaxError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, SyntaxError, KeyError, TypeError, IndexError) as exc:
             _error(self, exc)
             return
         self.accept()

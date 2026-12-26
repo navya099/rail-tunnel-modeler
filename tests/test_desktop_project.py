@@ -169,3 +169,60 @@ def test_new_portal_without_terrain(tmp_path, monkeypatch):
     assert len(_project(target).portals) == 1
     assert draft.config["portals"][0]["end"] == "end"
     app.processEvents()
+
+
+def test_auxiliary_checks_after_main_edit():
+    from rail_tunnel_modeler.landxml import LandXML
+
+    draft = ProjectDraft(EXAMPLES / "auxiliaries.json")
+    xml = LandXML(EXAMPLES / "crossing.xml")
+    items = draft.config["auxiliaries"]
+    draft.check_auxiliaries(items, xml)
+    with pytest.raises(ValueError, match="고유"):
+        draft.check_auxiliaries([dict(items[0], name="Main")], xml)
+    with pytest.raises(ValueError, match="diameters"):
+        draft.check_auxiliaries([dict(items[-1], inner_diameter_m=4)], xml)
+    draft.tunnels[0]["start_station"] = 1020
+    with pytest.raises(ValueError, match="station"):
+        draft.check_auxiliaries(items, xml)
+
+
+def test_auxiliary_manager_roundtrip(monkeypatch, tmp_path):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from rail_tunnel_modeler.desktop_editor import ProjectEditor
+    from rail_tunnel_modeler.desktop_auxiliaries import AuxiliaryDialog, AuxiliaryManager
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(str(args[-1])))
+    editor = ProjectEditor(EXAMPLES / "auxiliaries.json", None)
+    draft = editor.draft
+    manager = AuxiliaryManager(draft, editor._xml(), "Main", editor)
+    for i in range(5):
+        dialog = AuxiliaryDialog(manager, i)
+        dialog.name.setText(f"Edited {i}")
+        dialog.accept()
+    manager.accept()
+    target = tmp_path / "copy.json"
+    monkeypatch.setattr(editor, "_destination", lambda: target)
+    editor._save()
+    assert len(_project(target).tunnels) == 6
+    saved = ProjectDraft(target).config["auxiliaries"]
+    assert saved[0]["name"] == "Edited 0"
+    assert Path(saved[0]["section"]) == EXAMPLES / "gallery-box.json"
+    manager = AuxiliaryManager(draft, editor._xml(), "Main", editor)
+    manager._remove()
+    dialog = AuxiliaryDialog(manager, None)
+    dialog.name.setText("New shaft")
+    dialog.kind.setCurrentIndex(dialog.kind.findData("escape_shaft"))
+    dialog.station.setText("1015")
+    dialog.end[2].setText("25")
+    for field, value in zip(dialog.box + dialog.diameters, ["6", "6", "20", "2", "3"]):
+        field.setText(value)
+    dialog.accept()
+    assert manager.items[-1]["type"] == "escape_shaft"
+    assert "section" not in manager.items[-1]
+    manager.reject()
+    assert draft.config["auxiliaries"] == saved
+    app.processEvents()

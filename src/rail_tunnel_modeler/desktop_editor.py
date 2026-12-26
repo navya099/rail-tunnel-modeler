@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
+from .desktop_earthworks import EarthworksDialog
 from .desktop_project import ProjectDraft
 from .landxml import LandXML
 from .sections import read_section
@@ -265,12 +266,12 @@ class ProjectEditor(QDialog):
         self.terrain = TerrainForm(self, self.draft.config.get("terrain") or {})
         self.table = QTreeWidget()
         self.table.setRootIsDecorated(False)
-        self.table.setHeaderLabels(["본선 구간", "선형", "시작 측점 (m)", "종료 측점 (m)", "단면"])
+        self.table.setHeaderLabels(["본선 구간", "선형", "시작 측점 (m)", "종료 측점 (m)", "단면", "갱문 및 개착"])
         self.table.itemDoubleClicked.connect(self._edit_segment)
 
         actions = QHBoxLayout()
         for text, handler in (("구간 추가", self._add_segment), ("구간 편집", self._edit_segment),
-                              ("구간 제거", self._remove_segment)):
+                              ("구간 제거", self._remove_segment), ("갱문 및 개착 설정", self._earthworks)):
             button = QPushButton(text)
             button.clicked.connect(handler)
             actions.addWidget(button)
@@ -297,10 +298,14 @@ class ProjectEditor(QDialog):
         self.table.clear()
         for segment in self.draft.tunnels:
             section = "단면 전이" if "sections" in segment else Path(segment["section"]).name
+            features = ["시점" if p["end"] == "start" else "종점"
+                        for p in self.draft.config.get("portals", []) if p["tunnel"] == segment["name"]]
+            if "cut_and_cover" in segment:
+                features.append("개착")
             QTreeWidgetItem(self.table, [segment["name"], segment["alignment"], str(segment["start_station"]),
-                                        str(segment["end_station"]), section])
+                                        str(segment["end_station"]), section, " · ".join(features)])
         self.table.setCurrentItem(self.table.topLevelItem(selected))
-        for column in range(4):
+        for column in range(5):
             self.table.resizeColumnToContents(column)
         self.footer.setText(f"본선 구간 {len(self.draft.tunnels)}개")
 
@@ -334,6 +339,14 @@ class ProjectEditor(QDialog):
         except (OSError, ValueError, SyntaxError, KeyError, TypeError) as exc:
             _error(self, exc)
 
+    def _earthworks(self):
+        index = self.table.indexOfTopLevelItem(self.table.currentItem())
+        if index < 0:
+            _error(self, "본선 구간을 먼저 선택하세요.")
+            return
+        if EarthworksDialog(self.draft, index, self).exec():
+            self._populate(index)
+
     def _remove_segment(self):
         index = self.table.indexOfTopLevelItem(self.table.currentItem())
         if index < 0:
@@ -360,8 +373,10 @@ class ProjectEditor(QDialog):
             for segment in self.draft.tunnels:
                 axis = xml.alignment(segment["alignment"], segment.get("profile"))
                 start, end = float(segment["start_station"]), float(segment["end_station"])
-                if not (max(axis.limits[0], axis.profile.stations[0]) <= start < end
-                        <= min(axis.limits[-1], axis.profile.stations[-1])):
+                lower = max(axis.limits[0], axis.profile.stations[0])
+                upper = min(axis.limits[-1], axis.profile.stations[-1])
+                self.draft.check_earthworks(segment, lower, upper)
+                if not lower <= start < end <= upper:
                     raise ValueError(f"{segment['name']} 구간의 측점을 확인하세요.")
             self.draft.set_terrain(self.terrain.value(), Path(self.landxml.text()), xml)
             path = self._destination()

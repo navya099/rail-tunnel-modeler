@@ -6,6 +6,8 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .section_core.constants import TunnelType
+from .sections import read_section
 from .terrain import terrain_inputs
 
 
@@ -55,6 +57,40 @@ class ProjectDraft:
             return
         terrain_inputs(spec, landxml_path.parent, landxml_path, xml)
         self.config["terrain"] = spec
+
+    def set_earthworks(self, index, portals, excavation):
+        segment = self.tunnels[index]
+        others = [p for p in self.config.get("portals", []) if p["tunnel"] != segment["name"]]
+        combined = others + portals
+        if len({p["name"] for p in combined}) != len(combined):
+            raise ValueError("갱문 이름이 중복됩니다.")
+        if excavation is not None:
+            self._check_box(segment)
+            segment["cut_and_cover"] = excavation
+        else:
+            segment.pop("cut_and_cover", None)
+        self.config["portals"] = combined
+
+    @staticmethod
+    def _check_box(segment):
+        for entry in segment.get("sections", [segment]):
+            section = read_section(Path(entry["section"]), entry.get("snapshot_index", 0))
+            if section.kind != TunnelType.BOX:
+                raise ValueError("개착 굴착은 구간 전체에 Box 단면이 필요합니다.")
+
+    def check_earthworks(self, segment, lower, upper):
+        if "cut_and_cover" in segment:
+            self._check_box(segment)
+        for portal in self.config.get("portals", []):
+            if portal["tunnel"] != segment["name"] or "approach_cut" not in portal:
+                continue
+            length = float(portal["approach_cut"]["length_m"])
+            if portal["end"] == "start":
+                outside = float(segment["start_station"]) - length < lower
+            else:
+                outside = float(segment["end_station"]) + length > upper
+            if outside:
+                raise ValueError(f"{portal['name']} 접근부가 평면·종단선형 범위를 벗어납니다.")
 
     def save_tunnel(self, segment, index=None):
         name = segment["name"]

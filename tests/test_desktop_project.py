@@ -95,3 +95,77 @@ def test_terrain_form_round_trip(tmp_path, monkeypatch):
     assert "terrain" not in reopened.draft.config
     reopened.close()
     app.processEvents()
+
+
+def test_earthworks_validation():
+    draft = ProjectDraft(EXAMPLES / "portals.json")
+    portals = draft.config["portals"]
+    with pytest.raises(ValueError, match="중복"):
+        draft.set_earthworks(0, [portals[0], portals[0]], None)
+    with pytest.raises(ValueError, match="Box"):
+        draft.set_earthworks(0, [], {})
+    assert draft.config["portals"] == portals
+    with pytest.raises(ValueError, match="접근부"):
+        draft.check_earthworks(draft.tunnels[0], 1020, 1100)
+
+
+@pytest.mark.parametrize("example", ["portals.json", "cut-and-cover.json"])
+def test_earthworks_dialog(tmp_path, monkeypatch, example):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtWidgets import QApplication
+    from rail_tunnel_modeler.desktop_editor import ProjectEditor, EarthworksDialog
+
+    app = QApplication.instance() or QApplication([])
+    editor = ProjectEditor(EXAMPLES / example, None)
+    dialog = EarthworksDialog(editor.draft, 0, editor)
+    box = example == "cut-and-cover.json"
+    cut = dialog.box if box else dialog.portals[0].cut
+    assert cut.isChecked()
+    cut.benches.setText("6/1, 5/1")
+    with pytest.raises(ValueError, match="소단"):
+        cut.value()
+    cut.benches.setText("4/1, 8/1.2")
+    cut.form.fields["left"][0].setText("0.6")
+    dialog.accept()
+    target = tmp_path / example
+    monkeypatch.setattr(editor, "_destination", lambda: target)
+    editor._save()
+    model = _project(target)
+    assert len(model.cut_and_cover) == int(box)
+    assert len(model.portals) == (0 if box else 2)
+    draft = ProjectDraft(target)
+    reopened = EarthworksDialog(draft, 0, editor)
+    value = (reopened.box if box else reopened.portals[0].cut).value()
+    assert value["slope_hv"]["left"] == 0.6
+    assert len(value["benches"]) == 2
+    reopened.box.setChecked(False)
+    for page in reopened.portals:
+        page.setChecked(False)
+    reopened.accept()
+    assert not draft.config["portals"]
+    assert "cut_and_cover" not in draft.tunnels[0]
+    app.processEvents()
+
+
+def test_new_portal_without_terrain(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtWidgets import QApplication
+    from rail_tunnel_modeler.desktop_earthworks import EarthworksDialog
+
+    app = QApplication.instance() or QApplication([])
+    draft = ProjectDraft(EXAMPLES / "terrain-tin.json")
+    draft.set_terrain(None, None, None)
+    dialog = EarthworksDialog(draft, 0, None)
+    dialog.portals[0].setChecked(True)
+    dialog.reject()
+    assert "portals" not in draft.config
+    dialog = EarthworksDialog(draft, 0, None)
+    dialog.portals[1].setChecked(True)
+    dialog.accept()
+    target = tmp_path / "wall.json"
+    draft.write(target)
+    assert len(_project(target).portals) == 1
+    assert draft.config["portals"][0]["end"] == "end"
+    app.processEvents()

@@ -93,7 +93,7 @@ def _tile(points, faces, origin):
     return trimesh.Trimesh(points[ids] - origin, reverse.reshape(-1, 3), process=False)
 
 
-def _tin_tiles(xml, name, region, offset, origin):
+def _tin_surface(xml, name):
     surfaces = xml.root.findall("./Surfaces/Surface")
     if name is not None:
         surfaces = [surface for surface in surfaces if surface.get("name") == name]
@@ -104,6 +104,12 @@ def _tin_tiles(xml, name, region, offset, origin):
     if definition is None or definition.get("surfType", "").upper() != "TIN":
         raise ValueError("LandXML Surface must have a TIN Definition")
 
+    return surface
+
+
+def _tin_tiles(xml, name, region, offset, origin):
+    surface = _tin_surface(xml, name)
+    definition = surface.find("Definition")
     points, indices = [], {}
     for node in definition.iterfind("./Pnts/P"):
         key = node.attrib["id"]
@@ -242,7 +248,9 @@ def _dem_tiles(path, project_crs, corridors, region, stride, offset, origin):
     return tiles
 
 
-def load_terrain(spec, folder, landxml_path, landxml, centers, origin, *, extra_corridors=(), allow_empty=False):
+def terrain_inputs(spec, folder, landxml_path, landxml):
+    """Resolve input metadata without generating terrain tiles."""
+    xml = stride = None
     source_type = spec["type"]
     if source_type not in {"dem", "landxml_surface"}:
         raise ValueError("Terrain type must be dem or landxml_surface")
@@ -255,20 +263,29 @@ def load_terrain(spec, folder, landxml_path, landxml, centers, origin, *, extra_
     if not isfinite(distance) or distance <= 0 or not isfinite(offset):
         raise ValueError("Terrain corridor_m must be positive and vertical_offset_m finite")
     crs = _check_crs(_epsg(spec.get("project_crs")), _xml_crs(landxml))
-    corridors = [(axis, distance) for axis in centers]
-    corridors.extend(extra_corridors)
-    region = _corridor(corridors)
-
     if source_type == "landxml_surface":
         xml = landxml if path.resolve() == landxml_path.resolve() else LandXML(path)
         crs = _check_crs(crs, _xml_crs(xml))
-        tiles, name = _tin_tiles(xml, spec.get("surface"), region, offset, origin)
+        _tin_surface(xml, spec.get("surface"))
     else:
         if crs is None:
             raise ValueError("DEM terrain requires project_crs or a LandXML EPSG code")
         stride = spec.get("dem_stride", 1)
         if type(stride) is not int or stride < 1:
             raise ValueError("dem_stride must be a positive integer")
+    return path, distance, offset, crs, xml, stride
+
+
+def load_terrain(spec, folder, landxml_path, landxml, centers, origin, *, extra_corridors=(), allow_empty=False):
+    source_type = spec["type"]
+    path, distance, offset, crs, xml, stride = terrain_inputs(spec, folder, landxml_path, landxml)
+    corridors = [(axis, distance) for axis in centers]
+    corridors.extend(extra_corridors)
+    region = _corridor(corridors)
+
+    if xml is not None:
+        tiles, name = _tin_tiles(xml, spec.get("surface"), region, offset, origin)
+    else:
         tiles = _dem_tiles(path, crs, corridors, region, stride, offset, origin)
         name = path.name
     if not tiles and not allow_empty:

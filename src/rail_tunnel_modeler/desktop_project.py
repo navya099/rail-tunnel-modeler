@@ -6,6 +6,8 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .terrain import terrain_inputs
+
 
 def _file_fields(config):
     yield config, "landxml"
@@ -43,6 +45,16 @@ class ProjectDraft:
     @property
     def tunnels(self):
         return self.config["tunnels"]
+
+    def set_terrain(self, spec, landxml_path, xml):
+        if spec is None:
+            if (any(t.get("cut_and_cover") is not None for t in self.tunnels)
+                    or any(p.get("approach_cut") is not None for p in self.config.get("portals", []))):
+                raise ValueError("개착 굴착 또는 갱문 절토 설정에 지형이 필요합니다.")
+            self.config.pop("terrain", None)
+            return
+        terrain_inputs(spec, landxml_path.parent, landxml_path, xml)
+        self.config["terrain"] = spec
 
     def save_tunnel(self, segment, index=None):
         name = segment["name"]

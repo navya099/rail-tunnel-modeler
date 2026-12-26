@@ -155,6 +155,98 @@ class SegmentDialog(QDialog):
         self.accept()
 
 
+class TerrainForm(QFormLayout):
+    def __init__(self, editor, spec):
+        super().__init__()
+        self.editor = editor
+        self.original = spec
+        self.mode = QComboBox()
+        self.mode.addItems(["사용 안 함", "선형 LandXML의 TIN", "별도 LandXML의 TIN", "DEM"])
+        mode = 0 if not spec else 3 if spec["type"] == "dem" else 2 if spec.get("path") else 1
+        self.mode.setCurrentIndex(mode)
+        self.paths = {mode: spec.get("path", "")}
+        self.path = QLineEdit()
+        browse = QPushButton("찾기")
+        browse.clicked.connect(self._browse)
+        self.surface = QComboBox()
+        self.crs = QLineEdit(str(spec.get("project_crs") or ""))
+        self.crs.setPlaceholderText("비우면 LandXML에서 확인")
+        self.distance = QLineEdit(str(spec.get("corridor_m", 50)))
+        self.offset = QLineEdit(str(spec.get("vertical_offset_m", 0)))
+        self.stride = QSpinBox()
+        self.stride.setRange(1, 2147483647)
+        self.stride.setValue(spec.get("dem_stride", 1))
+        self.addRow("지형", self.mode)
+        self.addRow("지형 파일", _file_picker(self.path, browse))
+        self.addRow("Surface", self.surface)
+        self.addRow("프로젝트 EPSG", self.crs)
+        self.addRow("중심선 좌우 각 (m)", self.distance)
+        self.addRow("표고 보정 (m)", self.offset)
+        self.addRow("DEM 샘플 간격 (픽셀)", self.stride)
+        self.mode.currentIndexChanged.connect(self._refresh)
+        editor.landxml.textChanged.connect(self._alignment_changed)
+        self._refresh()
+        if mode in (1, 2) and spec.get("surface") is not None:
+            self.surface.setCurrentIndex(self.surface.findData(spec["surface"]))
+
+    def _alignment_changed(self):
+        if self.mode.currentIndex() == 1:
+            self._refresh()
+
+    def _browse(self):
+        mode = self.mode.currentIndex()
+        filters = "DEM (*.tif *.tiff *.dem *.asc);;모든 파일 (*)" if mode == 3 else "LandXML (*.xml *.landxml)"
+        file, _ = QFileDialog.getOpenFileName(self.editor, "지형 파일", self.path.text(), filters)
+        if file:
+            self.paths[mode] = file
+            self._refresh()
+
+    def _refresh(self):
+        mode = self.mode.currentIndex()
+        self.path.setText(self.paths.get(mode, ""))
+        for row, visible in enumerate((mode >= 2, mode in (1, 2), mode > 0, mode > 0, mode > 0, mode == 3), 1):
+            self.setRowVisible(row, visible)
+        self.surface.clear()
+        if mode not in (1, 2):
+            return
+        file = self.editor.landxml.text() if mode == 1 else self.path.text()
+        if not file:
+            return
+        try:
+            xml = LandXML(Path(file))
+            for node in xml.root.findall("./Surfaces/Surface"):
+                definition = node.find("Definition")
+                if definition is not None and definition.get("surfType", "").upper() == "TIN":
+                    self.surface.addItem(node.get("name", "(이름 없음)"), node.get("name"))
+            if self.surface.count() != 1:
+                self.surface.setCurrentIndex(-1)
+        except (OSError, SyntaxError, ValueError) as exc:
+            _error(self.editor, exc)
+
+    def value(self):
+        mode = self.mode.currentIndex()
+        if not mode:
+            return None
+        spec = self.original.copy()
+        for key in ("path", "surface", "dem_stride", "project_crs"):
+            spec.pop(key, None)
+        spec.update(type="dem" if mode == 3 else "landxml_surface",
+                    corridor_m=float(self.distance.text()), vertical_offset_m=float(self.offset.text()))
+        if self.crs.text().strip():
+            spec["project_crs"] = self.crs.text().strip()
+        if mode >= 2:
+            if not Path(self.path.text()).is_file():
+                raise ValueError("지형 파일을 선택하세요.")
+            spec["path"] = self.path.text()
+        if mode == 3:
+            spec["dem_stride"] = self.stride.value()
+        elif self.surface.currentIndex() < 0:
+            raise ValueError("LandXML에서 사용할 TIN Surface를 선택하세요.")
+        elif self.surface.currentData() is not None:
+            spec["surface"] = self.surface.currentData()
+        return spec
+
+
 class ProjectEditor(QDialog):
     def __init__(self, project_path, parent):
         super().__init__(parent)
@@ -170,6 +262,7 @@ class ProjectEditor(QDialog):
         source = QFormLayout()
         source.addRow("LandXML", _file_picker(self.landxml, browse))
 
+        self.terrain = TerrainForm(self, self.draft.config.get("terrain") or {})
         self.table = QTreeWidget()
         self.table.setRootIsDecorated(False)
         self.table.setHeaderLabels(["본선 구간", "선형", "시작 측점 (m)", "종료 측점 (m)", "단면"])
@@ -193,6 +286,7 @@ class ProjectEditor(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(source)
+        layout.addLayout(self.terrain)
         layout.addWidget(self.table, 1)
         layout.addLayout(actions)
         layout.addWidget(self.footer)
@@ -269,6 +363,7 @@ class ProjectEditor(QDialog):
                 if not (max(axis.limits[0], axis.profile.stations[0]) <= start < end
                         <= min(axis.limits[-1], axis.profile.stations[-1])):
                     raise ValueError(f"{segment['name']} 구간의 측점을 확인하세요.")
+            self.draft.set_terrain(self.terrain.value(), Path(self.landxml.text()), xml)
             path = self._destination()
             if path is None:
                 return

@@ -293,3 +293,70 @@ def test_desktop_rail_roundtrip(monkeypatch, tmp_path):
     assert len(draft.config["facilities"]) == 2
     assert draft.config["clearances"][0]["name"] == "Down track edited"
     app.processEvents()
+
+
+def test_desktop_obstacles_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6.QtWidgets")
+    import trimesh
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtCore import Qt
+    from rail_tunnel_modeler.desktop_editor import ProjectEditor
+    from rail_tunnel_modeler.desktop_obstacles import ObstacleDialog, ObstacleManager
+
+    app = QApplication.instance() or QApplication([])
+    messages = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: messages.append(args[-1]))
+    editor = ProjectEditor(EXAMPLES / "obstacles.json", None)
+    manager = ObstacleManager(editor.draft, editor)
+    for i in range(3):
+        dialog = ObstacleDialog(manager, i)
+        dialog.name.setText(f"edited {i}")
+        dialog.accept()
+    assert not messages
+    scene = trimesh.Scene()
+    scene.add_geometry(trimesh.creation.box(), node_name="outer")
+    scene.add_geometry(trimesh.creation.box(), node_name="inner")
+    path = tmp_path / "asset.glb"
+    scene.export(path)
+    dialog = ObstacleDialog(manager)
+    dialog.name.setText("foundation")
+    dialog.shape.setCurrentIndex(dialog.shape.findData("glb"))
+    dialog.path.setText(str(path))
+    dialog._read_nodes()
+    assert dialog.nodes.count() == 2
+    dialog.nodes.item(1).setCheckState(Qt.CheckState.Checked)
+    for field, value in zip(dialog.origin, ["250050", "450000", "20"]):
+        field.setText(value)
+    dialog.clearance.setText("0")
+    dialog.accept()
+    manager.accept()
+    assert not messages
+    target = tmp_path / "copy" / "project.json"
+    target.parent.mkdir()
+    monkeypatch.setattr(editor, "_destination", lambda: target)
+    editor._save()
+    data = json.loads(target.read_text())
+    glb = data["obstacles"][-1]["glb"]
+    assert glb["nodes"] == ["outer"]
+    assert (target.parent / glb["path"]).resolve() == path
+    road, rail, pipe, foundation = _project(target).report["obstacle_checks"]
+    assert road["minimum_clearance_m"] == pytest.approx(0.86223809)
+    assert road["result"] == "below_clearance"
+    assert rail["result"] == "contact_or_overlap"
+    assert pipe["result"] == "clear"
+    assert foundation["required_clearance_m"] == 0
+    draft = ProjectDraft(target)
+    manager = ObstacleManager(draft, editor)
+    dialog = ObstacleDialog(manager, 3)
+    dialog.clearance.clear()
+    assert "required_clearance_m" not in dialog.value()
+    dialog.shape.setCurrentIndex(dialog.shape.findData("pipe"))
+    dialog.points.setPlainText("1,2,3\n1,2,3")
+    dialog.diameter.setText("1")
+    dialog.accept()
+    assert messages and "glb" in manager.items[-1]
+    manager._remove()
+    manager.reject()
+    assert len(draft.config["obstacles"]) == 4
+    app.processEvents()

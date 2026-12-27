@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
 
 from .desktop_auxiliaries import AuxiliaryManager
 from .desktop_earthworks import EarthworksDialog
+from .desktop_obstacles import ObstacleManager
 from .desktop_project import ProjectDraft
 from .desktop_rail import RailManager
 from .landxml import LandXML
@@ -293,7 +294,12 @@ class ProjectEditor(QDialog):
         layout.addLayout(self.terrain)
         layout.addWidget(self.table, 1)
         layout.addLayout(actions)
-        layout.addWidget(self.footer)
+        summary = QHBoxLayout()
+        summary.addWidget(self.footer, 1)
+        obstacles = QPushButton("외부 지장물")
+        obstacles.clicked.connect(self._obstacles)
+        summary.addWidget(obstacles)
+        layout.addLayout(summary)
         layout.addWidget(dialog_buttons)
         self._populate()
 
@@ -311,7 +317,12 @@ class ProjectEditor(QDialog):
         for column in range(5):
             self.table.resizeColumnToContents(column)
         count = len(self.draft.config.get("auxiliaries", []))
-        self.footer.setText(f"본선 구간 {len(self.draft.tunnels)}개 · 부속 갱 및 수직구 {count}개")
+        obstacles = len(self.draft.config.get("obstacles", []))
+        self.footer.setText(f"본선 구간 {len(self.draft.tunnels)}개 · 부속 갱 및 수직구 {count}개 · 외부 지장물 {obstacles}개")
+
+    def _obstacles(self):
+        if ObstacleManager(self.draft, self).exec():
+            self._populate(max(0, self.table.indexOfTopLevelItem(self.table.currentItem())))
 
     def _browse_landxml(self):
         folder = str(Path(self.landxml.text()).parent) if self.landxml.text() else str(Path.cwd())

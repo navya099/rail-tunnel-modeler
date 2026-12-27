@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
 from .desktop_auxiliaries import AuxiliaryManager
 from .desktop_earthworks import EarthworksDialog
 from .desktop_project import ProjectDraft
+from .desktop_rail import RailManager
 from .landxml import LandXML
 from .sections import read_section
 
@@ -273,7 +274,7 @@ class ProjectEditor(QDialog):
         actions = QHBoxLayout()
         for text, handler in (("구간 추가", self._add_segment), ("구간 편집", self._edit_segment),
                               ("구간 제거", self._remove_segment), ("갱문 및 개착 설정", self._earthworks),
-                              ("부속 갱 및 수직구", self._auxiliaries)):
+                              ("부속 갱 및 수직구", self._auxiliaries), ("한계 및 철도시설물", self._rail)):
             button = QPushButton(text)
             button.clicked.connect(handler)
             actions.addWidget(button)
@@ -342,6 +343,13 @@ class ProjectEditor(QDialog):
         except (OSError, ValueError, SyntaxError, KeyError, TypeError) as exc:
             _error(self, exc)
 
+    def _rail(self):
+        index = self.table.indexOfTopLevelItem(self.table.currentItem())
+        if index < 0:
+            _error(self, "본선 구간을 먼저 선택하세요.")
+            return
+        RailManager(self.draft, self.draft.tunnels[index], self).exec()
+
     def _auxiliaries(self):
         if not self.draft.tunnels:
             _error(self, "본선 구간을 먼저 추가하세요.")
@@ -393,6 +401,7 @@ class ProjectEditor(QDialog):
                 self.draft.check_earthworks(segment, lower, upper)
                 if not lower <= start < end <= upper:
                     raise ValueError(f"{segment['name']} 구간의 측점을 확인하세요.")
+            self.draft.check_rail(self.draft.config)
             self.draft.check_auxiliaries(self.draft.config.get("auxiliaries", []), xml)
             self.draft.set_terrain(self.terrain.value(), Path(self.landxml.text()), xml)
             path = self._destination()

@@ -7,7 +7,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .auxiliaries import place_auxiliary, shaft_section
-from .cli import _section_keyframes
+from .cli import _rail_inputs, _section_keyframes
+from .rail_clearance import facility_inputs, rail_profile, track_offsets, track_range
 from .section_core.constants import TunnelType
 from .sections import read_section
 from .terrain import terrain_inputs
@@ -73,6 +74,20 @@ class ProjectDraft:
                 shaft_section(spec)
             else:
                 _section_keyframes(spec, Path.cwd(), set(), 0, axis.length)
+
+    def check_rail(self, config):
+        tracks, facilities = _rail_inputs(config, {t["name"] for t in self.tunnels})
+        for segment in self.tunnels:
+            name = segment["name"]
+            limits = float(segment["start_station"]), float(segment["end_station"])
+            for spec in tracks.get(name, {}).values():
+                track_range(spec, *limits)
+                track_offsets(spec)
+                rail_profile(spec["gauge"])
+                if "vehicle" in spec:
+                    rail_profile(spec["vehicle"])
+            for spec in facilities.get(name, {}).values():
+                facility_inputs(spec, *limits)
 
     def set_terrain(self, spec, landxml_path, xml):
         if spec is None:

@@ -45,7 +45,7 @@ def _finite_vector(values, size, field):
     return array
 
 
-def _profile(spec):
+def rail_profile(spec):
     points = np.asarray(spec["outline"], dtype=float)
     if points.ndim != 2 or points.shape[0] < 3 or points.shape[1] != 2 or not np.isfinite(points).all():
         raise ValueError("outline: expected at least three finite [right, height] points")
@@ -58,6 +58,14 @@ def _profile(spec):
     return rotate(polygon, cant, origin=(0, 0))
 
 
+def track_offsets(spec):
+    right = float(spec.get("track_offset_m", 0))
+    height = float(spec.get("vertical_track_offset_m", 0))
+    if not (isfinite(right) and isfinite(height)):
+        raise ValueError("Track offsets must be finite")
+    return right, height
+
+
 def track_shapes(spec, tunnel, frame, keyframes):
     stations, _, headings = frame
     start, end = track_range(spec, stations[0], stations[-1])
@@ -67,10 +75,7 @@ def track_shapes(spec, tunnel, frame, keyframes):
     stations, headings = stations[selected], headings[selected]
     if len(stations) < 2:
         raise ValueError(f"{spec['name']}: clearance interval needs two distinct section rings")
-    right = float(spec.get("track_offset_m", 0))
-    height = float(spec.get("vertical_track_offset_m", 0))
-    if not (isfinite(right) and isfinite(height)):
-        raise ValueError("Track offsets must be finite")
+    right, height = track_offsets(spec)
     rail_offsets = [item.rail_offset_y for item in keyframes]
     if not all(map(isfinite, rail_offsets)):
         raise ValueError(f"{spec['name']}: section RL must be finite")
@@ -79,22 +84,27 @@ def track_shapes(spec, tunnel, frame, keyframes):
     profile_types = ["gauge", "vehicle"] if "vehicle" in spec else ["gauge"]
     shapes = []
     for kind in profile_types:
-        polygon = translate(_profile(spec[kind]), xoff=right)
+        polygon = translate(rail_profile(spec[kind]), xoff=right)
         check_horizontal_extent(spec["name"], tunnel.alignment, stations, polygon.bounds[0], polygon.bounds[2])
         shapes.append(RailShape(spec["name"], kind, tunnel.name, sweep_profile(polygon, centers, headings)))
     return shapes
 
 
-def facility_shape(spec, tunnel, origin):
+def facility_inputs(spec, start, end):
     station = float(spec["station"])
-    if not tunnel.stations[0] - 1e-7 <= station <= tunnel.stations[-1] + 1e-7:
+    if not start - 1e-7 <= station <= end + 1e-7:
         raise ValueError(f"{spec['name']}: facility station must be within its tunnel")
-    station = np.clip(station, tunnel.stations[0], tunnel.stations[-1])
-    point, bearing = tunnel.alignment.at(station, from_left=station == tunnel.stations[-1])
+    station = np.clip(station, start, end)
     right, height = _finite_vector(spec.get("offset_m", [0, 0]), 2, "offset_m")
     size = _finite_vector(spec["size_m"], 3, "size_m")
     if np.any(size <= 0):
         raise ValueError("size_m: length, width and height must be positive")
+    return station, right, height, size
+
+
+def facility_shape(spec, tunnel, origin):
+    station, right, height, size = facility_inputs(spec, tunnel.stations[0], tunnel.stations[-1])
+    point, bearing = tunnel.alignment.at(station, from_left=station == tunnel.stations[-1])
     forward = np.array([np.cos(bearing), np.sin(bearing), 0])
     left = np.array([-forward[1], forward[0], 0])
     transform = np.eye(4)

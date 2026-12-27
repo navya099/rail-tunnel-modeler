@@ -226,3 +226,70 @@ def test_auxiliary_manager_roundtrip(monkeypatch, tmp_path):
     manager.reject()
     assert draft.config["auxiliaries"] == saved
     app.processEvents()
+
+
+def test_rail_recheck_after_segment_edit():
+    draft = ProjectDraft(EXAMPLES / "rail-clearance.json")
+    draft.save_tunnel(dict(draft.tunnels[0], name="Renamed"), 0)
+    draft.check_rail(draft.config)
+    draft.tunnels[0]["end_station"] = 1080
+    with pytest.raises(ValueError, match="stations"):
+        draft.check_rail(draft.config)
+
+
+def test_desktop_rail_roundtrip(monkeypatch, tmp_path):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from rail_tunnel_modeler.desktop_editor import ProjectEditor
+    from rail_tunnel_modeler.desktop_rail import RailDialog, RailManager
+
+    app = QApplication.instance() or QApplication([])
+    messages = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: messages.append(args[-1]))
+    editor = ProjectEditor(EXAMPLES / "rail-clearance.json", None)
+    draft = editor.draft
+    manager = RailManager(draft, draft.tunnels[0], editor)
+    for group in manager.data:
+        for index in range(2):
+            dialog = RailDialog(manager, group, index)
+            dialog.name.setText(dialog.name.text() + " edited")
+            dialog.accept()
+    manager.accept()
+    target = tmp_path / "rail.json"
+    monkeypatch.setattr(editor, "_destination", lambda: target)
+    editor._save()
+    assert not messages
+    checks = _project(target).report["rail_checks"]
+    assert len(checks) == 8
+    vehicle = next(c for c in checks if c["envelope"] == "vehicle" and c.get("facility") == "Sign edited")
+    assert vehicle["minimum_clearance_m"] == pytest.approx(0.028)
+    assert any(c["result"] == "intrusion" for c in checks)
+
+    manager = RailManager(draft, draft.tunnels[0], editor)
+    manager._remove()
+    manager._remove()
+    assert len(manager.data["clearances"]) == 1
+    assert "시설물" in messages.pop()
+    track = RailDialog(manager, "clearances")
+    track.name.setText("Test")
+    track.gauge.points.setPlainText("0,0\n1,1\n0,1\n1,0")
+    track.accept()
+    assert "건축한계" in messages.pop()
+    track.gauge.points.setPlainText("-1,0\n1,0\n1,3\n-1,3")
+    track.gauge.cant.setText("2")
+    track.accept()
+    added = manager.data["clearances"][-1]
+    assert added["gauge"]["cant_deg"] == 2
+    assert "vehicle" not in added and "start_station" not in added
+    facility = RailDialog(manager, "facilities")
+    facility.name.setText("Test sign")
+    facility.station.setText("1050")
+    for field in facility.size:
+        field.setText("0.5")
+    facility.accept()
+    assert manager.data["facilities"][-1]["name"] == "Test sign"
+    manager.reject()
+    assert len(draft.config["facilities"]) == 2
+    assert draft.config["clearances"][0]["name"] == "Down track edited"
+    app.processEvents()

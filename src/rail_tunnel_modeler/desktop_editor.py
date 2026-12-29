@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
+from .desktop_alignment import AlignmentDialog
 from .desktop_auxiliaries import AuxiliaryManager
 from .desktop_earthworks import EarthworksDialog
 from .desktop_obstacles import ObstacleManager
@@ -31,8 +32,9 @@ def _error(dialog, error):
 
 
 class SegmentDialog(QDialog):
-    def __init__(self, xml, segment, parent):
+    def __init__(self, xml, segment, parent, project_crs=None):
         super().__init__(parent)
+        self.project_crs = project_crs
         self.setWindowTitle("본선 구간")
         self.resize(570, 360)
         self.xml = xml
@@ -67,6 +69,9 @@ class SegmentDialog(QDialog):
         form.addRow("이름", self.name)
         form.addRow("평면선형", self.alignment)
         form.addRow("종단선형", self.profile)
+        inspect = QPushButton("선형 검토 및 구간 지정")
+        inspect.clicked.connect(self._inspect)
+        form.addRow(inspect)
         form.addRow("시작 측점 (m)", self.start)
         form.addRow("종료 측점 (m)", self.end)
         form.addRow(self.hint)
@@ -89,6 +94,15 @@ class SegmentDialog(QDialog):
             self.end.setText(str(segment["end_station"]))
         self.alignment.currentIndexChanged.connect(self._alignment_changed)
         self.profile.currentIndexChanged.connect(self._default_stations)
+
+    def _inspect(self):
+        dialog = AlignmentDialog(self, self.project_crs)
+        if dialog.exec():
+            name, profile = dialog.selection
+            self.alignment.setCurrentText(name)
+            self._load_profiles(profile)
+            self.start.setText(dialog.start.text())
+            self.end.setText(dialog.end.text())
 
     def _alignment_changed(self):
         self._load_profiles()
@@ -349,7 +363,8 @@ class ProjectEditor(QDialog):
         try:
             xml = self._xml()
             segment = {} if index is None else self.draft.tunnels[index]
-            dialog = SegmentDialog(xml, segment, self)
+            crs = self.terrain.crs.text().strip() if self.terrain.mode.currentIndex() else None
+            dialog = SegmentDialog(xml, segment, self, crs or None)
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self.draft.save_tunnel(dialog.segment, index)
                 self._populate(len(self.draft.tunnels) - 1 if index is None else index)
@@ -421,6 +436,7 @@ class ProjectEditor(QDialog):
                 start, end = float(segment["start_station"]), float(segment["end_station"])
                 lower = max(axis.limits[0], axis.profile.stations[0])
                 upper = min(axis.limits[-1], axis.profile.stations[-1])
+                axis.validate_range(start, end)
                 self.draft.check_earthworks(segment, lower, upper)
                 if not lower <= start < end <= upper:
                     raise ValueError(f"{segment['name']} 구간의 측점을 확인하세요.")

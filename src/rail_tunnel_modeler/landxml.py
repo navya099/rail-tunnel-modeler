@@ -172,7 +172,7 @@ class Alignment:
         internal, ahead = self.equations[index]
         return ahead + station - internal
 
-    def sample(self, start, end, max_step, section_stations=()):
+    def validate_range(self, start, end):
         if not (self.limits[0] - 1e-7 <= start < end <= self.limits[-1] + 1e-7
                 and self.profile.stations[0] - 1e-7 <= start < end <= self.profile.stations[-1] + 1e-7):
             raise ValueError(f"{self.name}: segment stations must be within both plan and profile")
@@ -186,6 +186,10 @@ class Alignment:
                 turn = self.elements[i].azimuth - before.at(before.length)[1]
                 if abs((turn + pi) % (2 * pi) - pi) > 1e-3:
                     raise ValueError(f"{self.name}: horizontal tangent changes abruptly at {boundary:.3f} m")
+        return start, end
+
+    def sample(self, start, end, max_step, section_stations=()):
+        start, end = self.validate_range(start, end)
         required = [start, *(s for s in section_stations if start + 1e-7 < s < end - 1e-7), end]
         limits = sorted(set(required) | {
             s for s in [*self.limits, *self.profile.breakpoints()]

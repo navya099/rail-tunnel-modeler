@@ -23,6 +23,7 @@ from .obstacles import (OBSTACLE_COLOR, Obstacle, check_obstacles, load_obstacle
 from .portals import PortalModel, build_portals, prepare_portal
 from .rail_clearance import (RAIL_STYLE, RailShape, check_rail_shapes, facility_shape, rail_intrusion_points,
                              track_range, track_shapes)
+from .section_layout import intervals
 from .sections import boundaries, read_section
 from .terrain import Terrain, load_terrain
 from .terrain_profile import TerrainSections
@@ -162,6 +163,8 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
     axes = np.vstack(centerlines)
     origin = (axes.min(axis=0) + axes.max(axis=0)) / 2
     tunnels = [build_tunnel(*entry, origin) for entry in inputs]
+    for segment, tunnel, entry in zip(segments, tunnels, inputs):
+        tunnel.section_intervals = intervals(segment, entry[3])
     tunnels.extend(sweep_tunnel(*entry, origin, vertical=entry[1].vertical)
                    for entry in additional_inputs)
     if len(tunnels) > 1:

@@ -12,6 +12,7 @@ from .desktop_auxiliaries import AuxiliaryManager
 from .desktop_earthworks import EarthworksDialog
 from .desktop_obstacles import ObstacleManager
 from .desktop_project import ProjectDraft
+from .desktop_sections import SectionLayoutDialog
 from .desktop_rail import RailManager
 from .landxml import LandXML
 from .sections import read_section
@@ -274,7 +275,8 @@ class ProjectEditor(QDialog):
 
         actions = QHBoxLayout()
         for text, handler in (("구간 추가", self._add_segment), ("구간 편집", self._edit_segment),
-                              ("구간 제거", self._remove_segment), ("갱문 및 개착 설정", self._earthworks),
+                              ("구간 제거", self._remove_segment), ("단면 배치", self._sections),
+                              ("갱문 및 개착 설정", self._earthworks),
                               ("부속 갱 및 수직구", self._auxiliaries), ("한계 및 철도시설물", self._rail)):
             button = QPushButton(text)
             button.clicked.connect(handler)
@@ -306,7 +308,7 @@ class ProjectEditor(QDialog):
     def _populate(self, selected=0):
         self.table.clear()
         for segment in self.draft.tunnels:
-            section = "단면 전이" if "sections" in segment else Path(segment["section"]).name
+            section = f"단면 {len(segment['sections'])}개" if "sections" in segment else Path(segment["section"]).name
             features = ["시점" if p["end"] == "start" else "종점"
                         for p in self.draft.config.get("portals", []) if p["tunnel"] == segment["name"]]
             if "cut_and_cover" in segment:
@@ -353,6 +355,16 @@ class ProjectEditor(QDialog):
                 self._populate(len(self.draft.tunnels) - 1 if index is None else index)
         except (OSError, ValueError, SyntaxError, KeyError, TypeError) as exc:
             _error(self, exc)
+
+    def _sections(self):
+        index = self.table.indexOfTopLevelItem(self.table.currentItem())
+        if index < 0:
+            _error(self, "본선 구간을 먼저 선택하세요.")
+            return
+        dialog = SectionLayoutDialog(self.draft.tunnels[index], self)
+        if dialog.exec():
+            self.draft.save_tunnel(dialog.segment, index)
+            self._populate(index)
 
     def _rail(self):
         index = self.table.indexOfTopLevelItem(self.table.currentItem())

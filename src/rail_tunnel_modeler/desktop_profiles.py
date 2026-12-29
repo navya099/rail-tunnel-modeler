@@ -22,6 +22,7 @@ class Drawing(QWidget):
         self.lines = {}
         self.paths = {}
         self.markers = []
+        self.intervals = ()
         self.cursor = None
 
     def set_lines(self, lines, bounds):
@@ -58,6 +59,11 @@ class Drawing(QWidget):
         def xy(x, z):
             return QPointF(area.left() + (x - x0) * sx, area.bottom() - (z - z0) * sz)
 
+        for start, end, _, changing in self.intervals:
+            color = QColor("#ffbe66" if changing else "#89baff")
+            painter.fillRect(QRectF(xy(start, z1).x(), 3, (end-start)*sx, 7), color)
+            painter.setPen(QColor("#18242d"))
+            painter.drawLine(QPointF(xy(start, z1).x(), 3), QPointF(xy(start, z1).x(), 10))
         painter.setPen(QColor("#425565"))
         for t in (0, .5, 1):
             x, z = x0 + t * (x1 - x0), z0 + t * (z1 - z0)
@@ -117,6 +123,12 @@ class ProfilePanel(QWidget):
         self.long = Drawing(True)
         self.long.selected.connect(self.jump)
         layout.addWidget(self.long, 1)
+        self.layout_ranges = QComboBox()
+        self.layout_ranges.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.layout_ranges.setMinimumContentsLength(16)
+        self.layout_ranges.setToolTip("상단 띠  파랑은 일정 단면, 주황은 전이구간 · 선택하면 구간 중앙으로 이동")
+        self.layout_ranges.activated.connect(self.goto_interval)
+        layout.addWidget(self.layout_ranges)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -132,6 +144,9 @@ class ProfilePanel(QWidget):
     def clear(self):
         self.data = None
         self.summary.clear()
+        self.layout_ranges.clear()
+        self.layout_ranges.hide()
+        self.long.intervals = ()
         self.checks.clear()
         self.checks.hide()
         for view in (self.long, self.cross):
@@ -149,6 +164,11 @@ class ProfilePanel(QWidget):
         lines = {k: _segments(x, getattr(data, k)) for k in ("grade", "ground", "crown")}
         lines["outer"] = lines.pop("crown")
         z = np.r_[data.grade, data.ground, data.crown]
+        self.long.intervals = tunnel.section_intervals
+        self.layout_ranges.setVisible(bool(tunnel.section_intervals))
+        for start, end, label, changing in tunnel.section_intervals:
+            kind = "전이" if changing else "일정"
+            self.layout_ranges.addItem(f"{kind} {start:.3f} ~ {end:.3f} m · {label}")
         self.long.markers = [c["internal_station_m"] for c in data.checks]
         self.long.set_lines(lines, (x[0], x[-1], np.nanmin(z)-1, np.nanmax(z)+1))
         self.checks.addItem("지장물 최소 이격 위치로 이동")
@@ -156,6 +176,10 @@ class ProfilePanel(QWidget):
         for c in data.checks:
             self.checks.addItem(f"{c['obstacle']} · {c['internal_station_m']:.3f} m · "
                                 f"최소 {c['minimum_clearance_m']:.3f} m / 기준 {c['required_clearance_m']:.3f} m")
+
+    def goto_interval(self, index):
+        start, end, *_ = self.long.intervals[index]
+        self.jump((start + end) / 2)
 
     def goto_check(self, index):
         if index > 0:
@@ -172,6 +196,10 @@ class ProfilePanel(QWidget):
         index = self.checks.currentIndex()
         if index > 0 and abs(self.long.markers[index - 1] - station) > 0.0001:
             self.checks.setCurrentIndex(0)
+        for i, (_, end, _, _) in enumerate(self.long.intervals):
+            if station < end or i == len(self.long.intervals) - 1:
+                self.layout_ranges.setCurrentIndex(i)
+                break
         self.long.cursor = station
         self.long.update()
         lines = self.data.section(station, point, direction)

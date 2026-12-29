@@ -39,7 +39,15 @@ def test_scene_controls(monkeypatch):
         assert not any(a.GetVisibility() for a in window.terrain_actors)
         scene.set_terrain(True)
         assert window.terrain_action.isChecked()
-        scene.station.setValue(1041)
+        scene.pages.setCurrentIndex(1)
+        panel = scene.profiles
+        panel.resize(410, 500)
+        assert not panel.grab().isNull()
+        assert "outer" in panel.cross.lines and "inner" in panel.cross.lines
+        assert "토피" in panel.summary.text()
+        panel.jump(1041)
+        assert panel.long.cursor == pytest.approx(1041)
+        scene.pages.setCurrentIndex(0)
         scene.section()
         scene.station.setValue(1056)
         scene.section()

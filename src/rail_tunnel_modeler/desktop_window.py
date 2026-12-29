@@ -260,6 +260,7 @@ class ReviewWindow(QMainWindow):
         for key, actors in self.scene.objects.items():
             if any(a is actor for a in actors):
                 self.tabs.setCurrentWidget(self.scene)
+                self.scene.pages.setCurrentIndex(0)
                 self.scene.tree.setCurrentItem(self.scene.items[key])
                 return
 

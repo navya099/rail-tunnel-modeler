@@ -3,9 +3,10 @@
 import numpy as np
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton,
-                               QSlider, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QSlider, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from vtkmodules.vtkCommonDataModel import vtkPlane
 
+from .desktop_profiles import ProfilePanel
 from .landxml import Alignment
 
 
@@ -26,7 +27,15 @@ class ScenePanel(QWidget):
         self.window = window
         self.objects = {}
         self.items = {}
-        layout = QVBoxLayout(self)
+        main = QVBoxLayout(self)
+        main.setContentsMargins(0, 0, 0, 0)
+        self.pages = QTabWidget()
+        main.addWidget(self.pages, 1)
+        objects = QWidget()
+        self.pages.addTab(objects, "객체")
+        self.profiles = ProfilePanel(self)
+        self.pages.addTab(self.profiles, "종·횡단면")
+        layout = QVBoxLayout(objects)
         layout.setContentsMargins(0, 0, 0, 0)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["객체", "형상 수"])
@@ -48,7 +57,7 @@ class ScenePanel(QWidget):
         layout.addWidget(self.info)
         self.route = QComboBox()
         self.route.currentIndexChanged.connect(self._range)
-        layout.addWidget(self.route)
+        main.addWidget(self.route)
         row = QHBoxLayout()
         self.station = QDoubleSpinBox()
         self.station.setDecimals(4)
@@ -59,7 +68,10 @@ class ScenePanel(QWidget):
             button = QPushButton(title)
             button.clicked.connect(handler)
             row.addWidget(button)
-        layout.addLayout(row)
+        main.addLayout(row)
+        self.pages.currentChanged.connect(self._refresh_profile)
+        self.station.setKeyboardTracking(False)
+        self.station.valueChanged.connect(self._refresh_profile)
         self.clear()
 
     @property
@@ -68,6 +80,8 @@ class ScenePanel(QWidget):
 
     def clear(self):
         self.setEnabled(False)
+        self.pages.setCurrentIndex(0)
+        self.profiles.clear()
         self.tree.clear()
         self.route.clear()
         self.objects.clear()
@@ -145,8 +159,14 @@ class ScenePanel(QWidget):
     def _range(self, index):
         if index >= 0:
             stations = self.window.project.tunnels[index].stations
-            self.station.setRange(stations[0], stations[-1])
-            self.station.setValue((stations[0] + stations[-1]) / 2)
+            with QSignalBlocker(self.station):
+                self.station.setRange(stations[0], stations[-1])
+                self.station.setValue((stations[0] + stations[-1]) / 2)
+            self._refresh_profile()
+
+    def _refresh_profile(self):
+        if self.pages.currentIndex() == 1 and self.route.currentIndex() >= 0:
+            self.section()
 
     def unclip(self):
         for actors in self.objects.values():
@@ -166,6 +186,11 @@ class ScenePanel(QWidget):
         tunnel = project.tunnels[self.route.currentIndex()]
         station = np.clip(self.station.value(), tunnel.stations[0], tunnel.stations[-1])
         point, direction, up = station_frame(tunnel, station, project.report["model_origin_enz_m"])
+        if self.pages.currentIndex() == 1:
+            panel = self.profiles
+            if panel.data is None or panel.data.tunnel is not tunnel:
+                panel.load(project, tunnel)
+            panel.draw(station, point, direction)
         self.unclip()
         if self.window.marker is not None:
             self.plotter.remove_actor(self.window.marker, reset_camera=False, render=False)

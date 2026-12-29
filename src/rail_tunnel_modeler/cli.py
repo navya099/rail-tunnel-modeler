@@ -16,6 +16,7 @@ from .auxiliaries import place_auxiliary, shaft_section
 from .calculation import calculation, checkpoint
 from .checks import validate_pairs
 from .cut_and_cover import CutAndCoverModel, build_cut_and_cover, prepare_cut_and_cover
+from .deliverables import write_dxf, write_excel
 from .landxml import LandXML
 from .loft import SectionKeyframe
 from .model import Tunnel, build_tunnel, sweep_tunnel
@@ -181,6 +182,8 @@ def _calculate(path, glb_path, report_path, max_step):
     checkpoint(50, "부속 갱 모델")
     tunnels.extend(sweep_tunnel(*entry, origin, vertical=entry[1].vertical)
                    for entry in additional_inputs)
+    for tunnel, entry in zip(tunnels, inputs + additional_inputs):
+        tunnel.section_types = tuple((k.station, k.kind.name if k.kind else "수직구") for k in entry[3])
     checkpoint(55, "터널 간섭 검토")
     if len(tunnels) > 1:
         primary, checks, points = validate_pairs(tunnels, connections, origin)
@@ -304,6 +307,11 @@ def main(argv=None):
     parser.add_argument("project", type=Path, help="Project JSON file")
     parser.add_argument("--glb", type=Path, help="Export a 3D model in local coordinates")
     parser.add_argument("--report", type=Path, help="Save the JSON clearance report")
+    parser.add_argument("--xlsx", type=Path, help="Export station data, quantities and checks")
+    parser.add_argument("--dxf", type=Path, help="Export one CAD drawing")
+    parser.add_argument("--drawing", choices=["plan", "profile", "section"], default="plan")
+    parser.add_argument("--tunnel", help="Tunnel name for profile or section")
+    parser.add_argument("--station", type=float, help="Internal station for a cross section")
     parser.add_argument("--max-step", type=float, default=2.0, help="Maximum station step in meters")
     parser.add_argument("--view", action="store_true", help="Open the desktop 3D viewer (viewer extra)")
     args = parser.parse_args(argv)
@@ -315,7 +323,18 @@ def main(argv=None):
                 if exc.name != "pyvista":
                     raise
                 raise ValueError('Install the viewer with pip install ".[viewer]"') from exc
-        project = _project(args.project, args.glb, args.report, args.max_step)
+        outputs = [p for p in (args.glb, args.report, args.xlsx, args.dxf) if p]
+        if len({p.resolve() for p in outputs}) != len(outputs):
+            raise ValueError("Output paths must be distinct")
+        project = _project(args.project, max_step=args.max_step)
+        for path in outputs:
+            _output(path, project.source_files)
+        if args.dxf:
+            write_dxf(args.dxf, project, view=args.drawing, tunnel=args.tunnel, station=args.station)
+        if args.xlsx:
+            write_excel(args.xlsx, project)
+        if args.glb:
+            _write_glb(args.glb, project)
         if args.report:
             _write_report(args.report, project)
         print(_report_json(project))

@@ -75,6 +75,7 @@ class Tunnel:
     outer: trimesh.Trimesh
     vertical: bool = False
     section_intervals: tuple = ()
+    section_types: tuple = ()
 
     def station_at(self, point):
         axes = 3 if self.vertical else 2

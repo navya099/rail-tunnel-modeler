@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QFileDialog, QHeaderView, QLabel, QMainWindow, QP
 from pyvistaqt import QtInteractor
 
 from .cli import _project, _write_glb, _write_report
+from .deliverables import write_dxf, write_excel
 from .desktop_editor import ProjectEditor
 from .desktop_report import ISSUE_STATUSES, STATUS_LABELS, review_rows
 from .desktop_scene import ScenePanel
@@ -71,6 +72,11 @@ class ReviewWindow(QMainWindow):
         self.cancel_action = self._action(toolbar, "계산 취소", self._cancel)
         self.report_action = self._action(toolbar, "JSON 저장", self._save_report)
         self.glb_action = self._action(toolbar, "GLB 저장", self._save_glb)
+        self.exports = self.menuBar().addMenu("설계 결과 내보내기")
+        self._action(self.exports, "Excel 검토표·수량", self._excel)
+        self._action(self.exports, "DXF 전체 평면도", partial(self._dxf, "plan"))
+        self.profile_action = self._action(self.exports, "DXF 선택 터널 종단면도", partial(self._dxf, "profile"))
+        self.section_action = self._action(self.exports, "DXF 선택 측점 횡단면도", partial(self._dxf, "section"))
         toolbar.addSeparator()
         self.terrain_action = self._action(toolbar, "지형 표시", self._terrain_visible)
         self.terrain_action.setCheckable(True)
@@ -154,6 +160,9 @@ class ReviewWindow(QMainWindow):
             action.setEnabled(loaded)
         for action in self.views:
             action.setEnabled(loaded and self.view_ready)
+        self.exports.setEnabled(loaded)
+        self.profile_action.setEnabled(loaded and self.view_ready)
+        self.section_action.setEnabled(loaded and self.view_ready)
         self.reset_action.setEnabled(loaded and self.view_ready)
         self.terrain_action.setEnabled(loaded and bool(self.terrain_actors))
 
@@ -318,6 +327,26 @@ class ReviewWindow(QMainWindow):
 
     def _save_report(self):
         self._save("JSON 보고서 저장", "JSON 보고서 (*.json)", ".json", _write_report, "-report")
+
+    def _excel(self):
+        self._save("Excel 검토표·수량", "Excel (*.xlsx)", ".xlsx", write_excel, "-review")
+
+    def _dxf(self, view, checked=False):
+        name, station = None, None
+        title = "DXF 전체 평면도"
+        suffix = f"-{view}"
+        if view != "plan":
+            index = self.scene.route.currentIndex()
+            tunnel = self.project.tunnels[index]
+            name = tunnel.name
+            suffix += f"-{index+1}"
+            title = f"DXF 종단면도 · {name}"
+            if view == "section":
+                station = float(np.clip(self.scene.station.value(), tunnel.stations[0], tunnel.stations[-1]))
+                title = f"DXF 횡단면도 · {name} · {station:.4f} m"
+                suffix += f"-{station:.4f}"
+        writer = partial(write_dxf, view=view, tunnel=name, station=station)
+        self._save(title, "DXF (*.dxf)", ".dxf", writer, suffix)
 
     def _save_glb(self):
         self._save("GLB 모델 저장", "GLB 모델 (*.glb)", ".glb", _write_glb)

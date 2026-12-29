@@ -5,6 +5,7 @@ from itertools import combinations
 import numpy as np
 import trimesh
 
+from .calculation import checkpoint
 from .model import CollisionIndex, compare_solids
 
 
@@ -56,6 +57,7 @@ def validate_pairs(tunnels, connections, origin):
     results = []
     indexed = [(tunnel, CollisionIndex(tunnel.outer)) for tunnel in tunnels]
     for (first, first_index), (second, second_index) in combinations(indexed, 2):
+        checkpoint()
         connection = connections.get(second.name)
         attached_pair = connection is not None and connection.parent == first.name
         if attached_pair:

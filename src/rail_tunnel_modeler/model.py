@@ -8,6 +8,7 @@ import trimesh
 from shapely import constrained_delaunay_triangles, orient_polygons
 from shapely.geometry import Polygon
 
+from .calculation import checkpoint, swept_geometry
 from .loft import section_samples
 
 
@@ -42,13 +43,23 @@ def _sweep(samples, centers, lateral, up):
     i, j = current, following
     sides = np.concatenate((np.column_stack((i, i + size, j)),
                             np.column_stack((j, i + size, j + size))))
-    strips = sides[None, :, :] + np.arange(len(centers) - 1)[:, None, None] * size
     last = (len(centers) - 1) * size
     first_cap = _cap(rings)
     last_cap = first_cap if samples[-1] is rings else _cap(samples[-1])
-    faces = np.vstack((first_cap, strips.reshape(-1, 3), last_cap[:, ::-1] + last))
+    faces = np.empty((len(first_cap) + 2 * last + len(last_cap), 3), dtype=np.int64)
+    faces[:len(first_cap)] = first_cap
+    faces[-len(last_cap):] = last_cap[:, ::-1] + last
+    # Fill contiguous strips in bounded blocks, without duplicating the full face array.
+    strips = faces[len(first_cap):-len(last_cap)].reshape(-1, len(sides), 3)
+    block = max(1, 65536 // len(sides))
+    for start in range(0, len(strips), block):
+        checkpoint()
+        stop = min(start + block, len(strips))
+        offsets = np.arange(start, stop)[:, None, None] * size
+        np.add(sides, offsets, out=strips[start:stop])
     mesh = trimesh.Trimesh(vertices=vertices.reshape(-1, 3), faces=faces, process=False)
-    mesh.fix_normals()
+    if not mesh.is_volume:
+        mesh.fix_normals()
     if not mesh.is_volume:
         raise ValueError("Unable to form a watertight, consistently oriented tunnel solid")
     return mesh
@@ -114,10 +125,14 @@ def sweep_tunnel(name, axis, frame, keyframes, origin, *, vertical=False):
     else:
         lateral = _lateral(headings)
         up = np.array([0, 0, 1])
-    outer, *inner = section_samples(keyframes, stations)
-    return Tunnel(name, axis, stations, centers,
-                  [_sweep(part, centers, lateral, up) for part in inner],
-                  _sweep(outer, centers, lateral, up), vertical)
+
+    def build():
+        outer, *inner = section_samples(keyframes, stations)
+        return ([_sweep(part, centers, lateral, up) for part in inner],
+                _sweep(outer, centers, lateral, up))
+
+    inner, outer = swept_geometry(name, frame, keyframes, origin, vertical, build)
+    return Tunnel(name, axis, stations, centers, inner, outer, vertical)
 
 
 class CollisionIndex:

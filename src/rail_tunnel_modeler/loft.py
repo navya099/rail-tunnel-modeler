@@ -9,6 +9,7 @@ from shapely import orient_polygons, set_precision
 from shapely.affinity import translate
 from shapely.geometry import MultiPolygon, Polygon
 
+from .calculation import checkpoint
 from .section_core.constants import TunnelType
 
 
@@ -94,6 +95,7 @@ def section_samples(keyframes, stations):
 
     frames = []
     for station in stations:
+        checkpoint()
         lower = bisect_right(positions, station) - 1
         if lower < 0 or lower == len(positions) - 1 or station == positions[lower]:
             frames.append(endpoints(max(0, lower)))

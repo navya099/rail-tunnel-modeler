@@ -8,6 +8,8 @@ import numpy as np
 from defusedxml.ElementTree import parse
 from scipy.integrate import quad_vec
 
+from .calculation import checkpoint
+
 
 def _xy(element, name):
     # LandXML coordinate text is Northing Easting [Elevation].
@@ -197,7 +199,10 @@ class Alignment:
             k = max(abs(self.elements[i].k_start), abs(self.elements[i].k_end))
             count = ceil(max((right - left) / max_step, (right - left) * k / np.deg2rad(2)))
             stations.extend(np.linspace(left, right, count + 1)[1:])
-        frames = [self.at(s) for s in stations[:-1]]
+        frames = []
+        for i in range(0, len(stations) - 1, 512):
+            checkpoint()
+            frames.extend(self.at(s) for s in stations[i:min(i + 512, len(stations) - 1)])
         frames.append(self.at(stations[-1], from_left=True))
         return np.array(stations), np.array([pt for pt, _ in frames]), np.array([h for _, h in frames])
 

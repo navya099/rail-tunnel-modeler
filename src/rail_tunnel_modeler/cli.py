@@ -13,6 +13,7 @@ import trimesh
 from defusedxml.common import DefusedXmlException
 
 from .auxiliaries import place_auxiliary, shaft_section
+from .calculation import calculation, checkpoint
 from .checks import validate_pairs
 from .cut_and_cover import CutAndCoverModel, build_cut_and_cover, prepare_cut_and_cover
 from .landxml import LandXML
@@ -102,7 +103,15 @@ def _rail_inputs(config, main_names):
     return tracks, facilities
 
 
-def _project(path, glb_path=None, report_path=None, max_step=2.0):
+def _project(path, glb_path=None, report_path=None, max_step=2.0, *, cache=None, progress=None, cancelled=None):
+    with calculation(cache, progress, cancelled):
+        checkpoint(0, "프로젝트 읽기")
+        result = _calculate(path, glb_path, report_path, max_step)
+        checkpoint(100, "계산 완료")
+        return result
+
+
+def _calculate(path, glb_path, report_path, max_step):
     if not isfinite(max_step) or max_step <= 0:
         raise ValueError("--max-step must be positive and finite")
     config = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -130,7 +139,8 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
     landxml = LandXML(landxml_path)
     inputs = []
     excavations = []
-    for spec in segments:
+    for i, spec in enumerate(segments):
+        checkpoint(5 + 15 * i // len(segments), f"선형 및 단면 {i+1}/{len(segments)}")
         alignment = landxml.alignment(spec["alignment"], spec.get("profile"))
         start, end = float(spec["start_station"]), float(spec["end_station"])
         keyframes = _section_keyframes(spec, path.parent, sources, start, end)
@@ -162,11 +172,16 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
     centerlines = [entry[2][1] for entry in (*inputs, *additional_inputs)]
     axes = np.vstack(centerlines)
     origin = (axes.min(axis=0) + axes.max(axis=0)) / 2
-    tunnels = [build_tunnel(*entry, origin) for entry in inputs]
-    for segment, tunnel, entry in zip(segments, tunnels, inputs):
-        tunnel.section_intervals = intervals(segment, entry[3])
+    tunnels = []
+    for i, entry in enumerate(inputs):
+        checkpoint(20 + 30 * i // len(inputs), f"본선 모델 {i+1}/{len(inputs)} · {entry[0]}")
+        tunnel = build_tunnel(*entry, origin)
+        tunnel.section_intervals = intervals(segments[i], entry[3])
+        tunnels.append(tunnel)
+    checkpoint(50, "부속 갱 모델")
     tunnels.extend(sweep_tunnel(*entry, origin, vertical=entry[1].vertical)
                    for entry in additional_inputs)
+    checkpoint(55, "터널 간섭 검토")
     if len(tunnels) > 1:
         primary, checks, points = validate_pairs(tunnels, connections, origin)
     else:
@@ -180,6 +195,7 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
     }
     if connections or len(checks) > 1:
         report["checks"] = checks
+    checkpoint(65, "철도 한계 및 시설물 검토")
     rail_shapes = []
     for tunnel, (name, _, frame, keyframes) in zip(tunnels, inputs):
         for track in tracks.get(name, {}).values():
@@ -188,6 +204,7 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
             rail_shapes.append(facility_shape(facility, tunnel, origin))
     if rail_shapes:
         report["rail_checks"] = check_rail_shapes(rail_shapes, {t.name: t for t in tunnels}, origin)
+    checkpoint(75, "지형 처리")
     terrain = None
     cut_terrain = None
     corridors = [portal.approach.corridor for portal in portal_inputs if portal.approach is not None]
@@ -201,12 +218,14 @@ def _project(path, glb_path=None, report_path=None, max_step=2.0):
             cut_terrain = load_terrain({**terrain_spec, "dem_stride": 1}, path.parent, landxml_path,
                                        landxml, [], origin, extra_corridors=corridors, allow_empty=True)
     terrain_sections = TerrainSections(cut_terrain.tiles) if corridors and cut_terrain is not None else None
+    checkpoint(85, "갱문 및 굴착 계산")
     portals = build_portals(portal_inputs, terrain_sections, origin)
     if portals:
         report["portals"] = [portal.report for portal in portals]
     cut_and_cover = build_cut_and_cover(excavations, terrain_sections, origin)
     if cut_and_cover:
         report["cut_and_cover"] = [excavation.report for excavation in cut_and_cover]
+    checkpoint(92, "외부 지장물 검토")
     obstacles = load_obstacles(obstacle_specs, path.parent, origin, config.get("obstacle_clearance_m", 0))
     if obstacles:
         report["obstacle_checks"] = check_obstacles(tunnels, obstacles, origin)

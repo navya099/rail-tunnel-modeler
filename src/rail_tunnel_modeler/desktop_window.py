@@ -1,5 +1,6 @@
 """Native project, report and 3D review window."""
 
+from concurrent.futures import CancelledError
 from functools import partial
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (QFileDialog, QHeaderView, QLabel, QMainWindow, QPlainTextEdit,
-                               QSplitter, QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QProgressBar, QSplitter, QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from pyvistaqt import QtInteractor
 
 from .cli import _project, _write_glb, _write_report
@@ -20,14 +21,23 @@ from .viewer import populate_scene
 class ReviewTask(QThread):
     completed = Signal(object)
     failed = Signal(str)
+    progress = Signal(int, str)
+    cancelled = Signal()
 
-    def __init__(self, operation, parent):
+    def __init__(self, operation, parent, computing=False):
         super().__init__(parent)
         self.operation = operation
+        self.computing = computing
 
     def run(self):
         try:
-            self.completed.emit(self.operation())
+            if self.computing:
+                result = self.operation(progress=self.progress.emit, cancelled=self.isInterruptionRequested)
+            else:
+                result = self.operation()
+            self.completed.emit(result)
+        except CancelledError:
+            self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(str(exc) or type(exc).__name__)
 
@@ -43,6 +53,7 @@ class ReviewWindow(QMainWindow):
         self.project = None
         self.task = None
         self.pending_close = False
+        self.model_cache = {}
         self.terrain_actors = []
         self.view_ready = False
         self.rows = []
@@ -57,6 +68,7 @@ class ReviewWindow(QMainWindow):
         self.edit_action = self._action(toolbar, "프로젝트 편집", self._edit_project)
         self.reload_action = self._action(toolbar, "다시 계산", self._reload, "Ctrl+R")
         toolbar.addSeparator()
+        self.cancel_action = self._action(toolbar, "계산 취소", self._cancel)
         self.report_action = self._action(toolbar, "JSON 저장", self._save_report)
         self.glb_action = self._action(toolbar, "GLB 저장", self._save_glb)
         toolbar.addSeparator()
@@ -113,6 +125,9 @@ class ReviewWindow(QMainWindow):
         splitter.addWidget(self.plotter)
         splitter.setSizes([465, 855])
         splitter.setStretchFactor(1, 1)
+        self.progress = QProgressBar()
+        self.progress.setFixedWidth(180)
+        self.statusBar().addPermanentWidget(self.progress)
         self.statusBar().showMessage("준비")
         self._update_actions()
 
@@ -126,6 +141,10 @@ class ReviewWindow(QMainWindow):
 
     def _update_actions(self):
         idle = self.task is None
+        computing = not idle and self.task.computing
+        self.cancel_action.setVisible(computing)
+        self.cancel_action.setEnabled(computing)
+        self.progress.setVisible(computing)
         loaded = idle and self.project is not None
         self.open_action.setEnabled(idle)
         self.new_action.setEnabled(idle)
@@ -138,9 +157,26 @@ class ReviewWindow(QMainWindow):
         self.reset_action.setEnabled(loaded and self.view_ready)
         self.terrain_action.setEnabled(loaded and bool(self.terrain_actors))
 
-    def _start(self, message, operation, on_success):
+    def _cancel(self):
+        if self.task and self.task.computing:
+            self.task.requestInterruption()
+            self.cancel_action.setEnabled(False)
+            self.statusBar().showMessage("계산 취소 중…")
+
+    def _cancelled(self):
+        self.statusBar().showMessage("계산 취소됨 · 다시 계산으로 재시도할 수 있습니다.")
+
+    def _progress(self, percent, message):
+        if self.task and not self.task.isInterruptionRequested():
+            self.progress.setValue(percent)
+            self.statusBar().showMessage(message)
+
+    def _start(self, message, operation, on_success, *, computing=False):
         self.statusBar().showMessage(message)
-        task = ReviewTask(operation, self)
+        task = ReviewTask(operation, self, computing)
+        self.progress.setValue(0)
+        task.progress.connect(self._progress)
+        task.cancelled.connect(self._cancelled)
         task.completed.connect(on_success)
         task.failed.connect(self._failed)
         task.finished.connect(self._finished)
@@ -188,6 +224,8 @@ class ReviewWindow(QMainWindow):
     def open_project(self, path):
         if self.task is not None:
             return
+        if self.project_path != path.resolve():
+            self.model_cache.clear()
         self.project_path = path.resolve()
         self.project = None
         self.tree.clear()
@@ -203,7 +241,8 @@ class ReviewWindow(QMainWindow):
         self.title.setText(self.project_path.name)
         self.title.setToolTip(str(self.project_path))
         self._start("모델 생성 및 간섭 검토 중…",
-                    partial(_project, self.project_path, max_step=self.max_step), self._show_project)
+                    partial(_project, self.project_path, max_step=self.max_step, cache=self.model_cache),
+                    self._show_project, computing=True)
 
     def _show_project(self, project):
         self.project = project
@@ -308,6 +347,7 @@ class ReviewWindow(QMainWindow):
     def closeEvent(self, event):
         if self.task is not None:
             self.pending_close = True
+            self._cancel()
             self.statusBar().showMessage("작업이 끝나면 창을 닫습니다.")
             event.ignore()
             return

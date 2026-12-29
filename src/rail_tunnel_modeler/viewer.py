@@ -10,12 +10,29 @@ from .rail_clearance import RAIL_STYLE, rail_intrusion_points
 
 
 def _polydata(mesh):
-    return pv.PolyData(mesh.vertices, np.column_stack((np.full(len(mesh.faces), 3), mesh.faces)))
+    return pv.PolyData.from_regular_faces(mesh.vertices, mesh.faces)
+
+
+def _terrain_batches(tiles, limit=200_000):
+    """Combine adjacent small tiles for rendering only, keeping every triangle."""
+    vertices, faces = [], []
+    offset = count = 0
+    for tile in tiles:
+        if count and count + len(tile.faces) > limit:
+            yield pv.PolyData.from_regular_faces(np.vstack(vertices), np.vstack(faces))
+            vertices, faces = [], []
+            offset = count = 0
+        vertices.append(tile.vertices)
+        faces.append(tile.faces + offset)
+        offset += len(tile.vertices)
+        count += len(tile.faces)
+    if count:
+        yield pv.PolyData.from_regular_faces(np.vstack(vertices), np.vstack(faces))
 
 
 def populate_scene(plotter, project, *, overlay=True, objects=None):
     def add(group, name, mesh, **style):
-        actor = plotter.add_mesh(mesh, **style)
+        actor = plotter.add_mesh(mesh, render=False, **style)
         if objects is not None:
             objects.setdefault((group, name), []).append(actor)
         return actor
@@ -80,8 +97,8 @@ def populate_scene(plotter, project, *, overlay=True, objects=None):
         labels.append(f"External conflicts: {len(obstacle_lines)}")
     terrain_actors = []
     if project.terrain:
-        for index, tile in enumerate(project.terrain.tiles):
-            actor = add("지형", project.terrain.name, _polydata(tile), color="#b3a781", opacity=0.36,
+        for index, tile in enumerate(_terrain_batches(project.terrain.tiles)):
+            actor = add("지형", project.terrain.name, tile, color="#b3a781", opacity=0.36,
                                      label="Terrain" if index == 0 else None)
             terrain_actors.append(actor)
 

@@ -6,6 +6,7 @@ from math import isfinite, radians
 import numpy as np
 import trimesh
 
+from .calculation import checkpoint
 from .model import CollisionIndex, compare_solids
 
 
@@ -121,6 +122,7 @@ def load_obstacles(specs, folder, origin, default_clearance=0):
     scenes = {}
     obstacles = []
     for spec in specs:
+        checkpoint()
         name, kind = spec["name"], spec["kind"]
         if not isinstance(name, str) or not name.strip() or name in names:
             raise ValueError("Obstacle names must be unique nonempty strings")
@@ -164,6 +166,7 @@ def check_obstacles(tunnels, obstacles, origin):
     for tunnel in tunnels:
         tunnel_index = CollisionIndex(tunnel.outer)
         for obstacle, components in indexes:
+            checkpoint()
             status, distance, points = _nearest(tunnel_index, components)
             if status == "clear" and distance + 1e-8 < obstacle.required_clearance:
                 status = "below_clearance"

@@ -11,6 +11,7 @@ import shapely
 import trimesh
 from shapely.geometry import LineString, Point
 
+from .calculation import checkpoint
 from .landxml import LandXML
 
 
@@ -111,7 +112,9 @@ def _tin_tiles(xml, name, region, offset, origin):
     surface = _tin_surface(xml, name)
     definition = surface.find("Definition")
     points, indices = [], {}
-    for node in definition.iterfind("./Pnts/P"):
+    for index, node in enumerate(definition.iterfind("./Pnts/P")):
+        if index % 4096 == 0:
+            checkpoint()
         key = node.attrib["id"]
         north, east, height = map(float, (node.text or "").split())
         if key in indices or not all(map(isfinite, (north, east, height + offset))):
@@ -123,6 +126,7 @@ def _tin_tiles(xml, name, region, offset, origin):
     faces = []
 
     def collect(batch):
+        checkpoint()
         selected = _nearby_faces(points, np.asarray(batch, dtype=int), region)
         if len(selected):
             cells = np.floor(points[selected, :2].mean(axis=1) / TIN_TILE_M).astype(int)
@@ -233,6 +237,7 @@ def _dem_tiles(path, project_crs, corridors, region, stride, offset, origin):
             raise ValueError("Could not convert the DEM to a north-up grid")
         span = min(stride, DEM_TILE_CELLS) * max(1, DEM_TILE_CELLS // stride)
         for tile_row, tile_col in _candidate_tiles(raster, corridors, span):
+            checkpoint()
             row, col = tile_row * span, tile_col * span
             count_y = min(raster.height - row, span + 1)
             count_x = min(raster.width - col, span + 1)

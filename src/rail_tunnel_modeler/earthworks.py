@@ -6,6 +6,7 @@ from math import isfinite
 import numpy as np
 import trimesh
 
+from .calculation import checkpoint
 from .model import check_horizontal_extent
 from .terrain_profile import first_daylight
 
@@ -101,6 +102,7 @@ def _slope(cut, side, alignment, terrain, origin, label):
     for station, center, heading, lateral, level in zip(
         stations, centers - origin, headings, toe_offsets, cut.toes[:, 2]
     ):
+        checkpoint()
         right = np.array([np.sin(heading), -np.cos(heading)])
         direction = sign * right
         toe = center + [*(right * lateral), level]

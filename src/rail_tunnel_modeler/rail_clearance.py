@@ -9,6 +9,7 @@ import trimesh
 from shapely.affinity import rotate, translate
 from shapely.geometry import Polygon
 
+from .calculation import checkpoint
 from .model import CollisionIndex, check_horizontal_extent, compare_solids, sweep_profile
 
 
@@ -151,11 +152,13 @@ def check_rail_shapes(shapes, tunnels, origin):
     voids = {}
     facilities = {}
     for shape in shapes:
+        checkpoint()
         if shape.kind == "facility":
             facilities.setdefault(shape.tunnel, []).append((shape.name, CollisionIndex(shape.mesh)))
 
     results = []
     for shape in shapes:
+        checkpoint()
         if shape.kind == "facility":
             continue
         tunnel = tunnels[shape.tunnel]
@@ -176,6 +179,7 @@ def check_rail_shapes(shapes, tunnels, origin):
             continue
         envelope = CollisionIndex(shape.mesh)
         for name, facility in same_tunnel:
+            checkpoint()
             status, distance, points = compare_solids(envelope, facility)
             results.append({
                 **info, "check": "facility_clearance", "facility": name,

@@ -7,12 +7,13 @@ import numpy as np
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (QFileDialog, QHeaderView, QLabel, QMainWindow, QPlainTextEdit,
-                               QSplitter, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QSplitter, QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from pyvistaqt import QtInteractor
 
 from .cli import _project, _write_glb, _write_report
 from .desktop_editor import ProjectEditor
 from .desktop_report import ISSUE_STATUSES, STATUS_LABELS, review_rows
+from .desktop_scene import ScenePanel
 from .viewer import populate_scene
 
 
@@ -64,6 +65,10 @@ class ReviewWindow(QMainWindow):
         self.terrain_action.setShortcut("T")
         self.reset_action = self._action(toolbar, "전체 보기", self._reset_camera)
 
+        self.views = [self._action(toolbar, label, partial(self._view, method))
+                      for label, method in (("평면", "view_xy"), ("정면", "view_xz"), ("측면", "view_yz"),
+                                            ("등각", "view_isometric"))]
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
@@ -84,16 +89,27 @@ class ReviewWindow(QMainWindow):
         self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.tree.currentItemChanged.connect(self._select_row)
         self.tree.itemActivated.connect(self._focus_row)
-        layout.addWidget(self.tree, 1)
+        self.tabs = QTabWidget()
+        review = QWidget()
+        review_layout = QVBoxLayout(review)
+        review_layout.setContentsMargins(0, 0, 0, 0)
+        review_layout.addWidget(self.tree, 1)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.details.setPlaceholderText("항목을 선택하면 측점과 좌표를 확인할 수 있습니다.")
         self.details.setMaximumHeight(155)
-        layout.addWidget(self.details)
+        review_layout.addWidget(self.details)
+        self.tabs.addTab(review, "검토 결과")
+        self.scene = ScenePanel(self)
+        self.tabs.addTab(self.scene, "객체 · 측점")
+        layout.addWidget(self.tabs)
         splitter.addWidget(reports)
 
         self.plotter = QtInteractor(splitter, off_screen=off_screen, auto_update=False)
         self.plotter.set_background("#18242d")
+        if self.plotter.iren is not None:
+            self.plotter.enable_mesh_picking(callback=self._pick, use_actor=True, show=False,
+                                              show_message=False, left_clicking=False)
         splitter.addWidget(self.plotter)
         splitter.setSizes([465, 855])
         splitter.setStretchFactor(1, 1)
@@ -117,6 +133,8 @@ class ReviewWindow(QMainWindow):
         self.reload_action.setEnabled(idle and self.project_path is not None)
         for action in (self.report_action, self.glb_action):
             action.setEnabled(loaded)
+        for action in self.views:
+            action.setEnabled(loaded and self.view_ready)
         self.reset_action.setEnabled(loaded and self.view_ready)
         self.terrain_action.setEnabled(loaded and bool(self.terrain_actors))
 
@@ -139,6 +157,7 @@ class ReviewWindow(QMainWindow):
 
     def _failed(self, message):
         self.statusBar().showMessage("작업 실패")
+        self.tabs.setCurrentIndex(0)
         self.details.setPlainText(message)
 
     def _choose_project(self):
@@ -177,6 +196,9 @@ class ReviewWindow(QMainWindow):
         self.view_ready = False
         self.rows = []
         self.marker = None
+        self.scene.clear()
+        self.tabs.setCurrentIndex(0)
+        self.plotter.disable_parallel_projection()
         self.plotter.clear()
         self.title.setText(self.project_path.name)
         self.title.setToolTip(str(self.project_path))
@@ -199,7 +221,8 @@ class ReviewWindow(QMainWindow):
         concerns = sum(row.status in ISSUE_STATUSES for row in self.rows)
         self.statusBar().showMessage(f"검토 {len(self.rows)}건 · 확인 필요 {concerns}건")
         try:
-            self.terrain_actors = populate_scene(self.plotter, project, overlay=False)
+            self.terrain_actors = populate_scene(self.plotter, project, overlay=False, objects=self.scene.objects)
+            self.scene.populate()
             self.plotter.reset_camera()
         except Exception as exc:
             self.terrain_actors = []
@@ -220,6 +243,7 @@ class ReviewWindow(QMainWindow):
         row = self._row(item)
         if not self.view_ready or row is None or row.point is None:
             return
+        self.scene.unclip()
         point = np.asarray(row.point) - self.project.report["model_origin_enz_m"]
         camera = self.plotter.camera
         direction = np.asarray(camera.position) - camera.focal_point
@@ -232,12 +256,24 @@ class ReviewWindow(QMainWindow):
         self.plotter.reset_camera_clipping_range()
         self.plotter.render()
 
+    def _pick(self, actor):
+        for key, actors in self.scene.objects.items():
+            if any(a is actor for a in actors):
+                self.tabs.setCurrentWidget(self.scene)
+                self.scene.tree.setCurrentItem(self.scene.items[key])
+                return
+
     def _terrain_visible(self, visible):
-        for actor in self.terrain_actors:
-            actor.SetVisibility(visible)
-        self.plotter.render()
+        self.scene.set_terrain(visible)
+
+    def _view(self, method, checked=False):
+        self.scene.unclip()
+        if method != "view_isometric":
+            self.plotter.enable_parallel_projection()
+        getattr(self.plotter, method)()
 
     def _reset_camera(self):
+        self.scene.unclip()
         self.plotter.reset_camera()
 
     def _save_report(self):
